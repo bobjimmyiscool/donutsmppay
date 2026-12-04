@@ -87,4 +87,17 @@ public final class Leaderboard {
         for (Entry e : top(100000)) t += e.total();
         return t;
     }
+
+    public static synchronized void reset() {
+        totals.clear();
+        demo = null;
+        save();
+    }
+
+    public static synchronized double get(String name) {
+        for (Map.Entry<String, Double> e : totals.entrySet()) {
+            if (e.getKey().equalsIgnoreCase(name)) return e.getValue();
+        }
+        return 0;
+    }
 }

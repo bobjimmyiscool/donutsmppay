@@ -138,36 +138,26 @@ public final class FxOverlay {
                 });
                 at(e, 4.8f, () -> burst(W / 2f, H * 0.52f, 150, 30f, 200f, 40f, 2.0f, 2f, 0xFFFFFF, 0xB866FF));
             }
-            case 5 -> { // 10B: massive nuke-style explosion
-                e.life = 9.5f;
-                e.fire = true;
-                at(e, 0f, () -> {
-                    float cx = W / 2f, cy = H / 2f;
+            case 5 -> { // 10B: SUPERNOVA - charge up, prismatic detonation, rotating rays, firework barrage
+                e.life = 11f;
+                at(e, 2.4f, () -> {
+                    float cx = W / 2f, cy = H * 0.45f;
                     flash(1f, 0xFFFFFF);
-                    shake(20f);
-                    ring(cx, cy, 620f, 6f, 1.6f, 0xFFFFFF);
-                    ring(cx, cy, 430f, 5f, 1.5f, 0xFFB347);
-                    ring(cx, cy, 280f, 4f, 1.3f, 0xFF3B0A);
-                    burst(cx, cy, 520, 80f, 560f, 90f, 2.0f, 3.5f, 0xFFFFFF, 0xFFD27A, 0xFF8A1F, 0xFF3B0A);
+                    shake(26f);
+                    for (int i = 0; i < 7; i++) ring(cx, cy, 520f + i * 130f, 4f + (i % 3), 1.9f, RAINBOW[i]);
+                    burst(cx, cy, 420, 80f, 620f, 60f, 2.2f, 3.4f, RAINBOW);
                 });
-                for (int i = 0; i < 12; i++) {
-                    at(e, 0.35f + i * 0.2f, () -> {
-                        float x = W * (0.12f + R.nextFloat() * 0.76f);
-                        float y = H * (0.15f + R.nextFloat() * 0.70f);
-                        burst(x, y, 75, 60f, 280f, 80f, 1.3f, 3f, 0xFFFFFF, 0xFFD27A, 0xFF8A1F, 0xFF3B0A);
-                        ring(x, y, 260f, 3f, 0.8f, 0xFF8A1F);
-                        shake(7f);
-                        flash(0.22f, 0xFFAA33);
+                at(e, 2.6f, () -> flash(0.6f, 0xFFE9A8));
+                for (int i = 0; i < 8; i++) {
+                    at(e, 2.8f + i * 0.45f, () -> {
+                        float x = W * (0.15f + R.nextFloat() * 0.7f), y = H * (0.15f + R.nextFloat() * 0.6f);
+                        int c = RAINBOW[R.nextInt(RAINBOW.length)];
+                        burst(x, y, 70, 60f, 280f, 80f, 1.4f, 3f, c, 0xFFFFFF, RAINBOW[R.nextInt(RAINBOW.length)]);
+                        ring(x, y, 260f, 3f, 0.9f, c);
+                        flash(0.15f, c);
+                        shake(6f);
                     });
                 }
-                at(e, 1.0f, () -> ring(W / 2f, H / 2f, 520f, 5f, 1.8f, 0xFFFFFF));
-                at(e, 2.2f, () -> {
-                    ring(W / 2f, H / 2f, 700f, 6f, 2.0f, 0xFFD27A);
-                    flash(0.5f, 0xFFE9A8);
-                    shake(10f);
-                    burst(W / 2f, H / 2f, 300, 60f, 380f, 70f, 2.0f, 3f, 0xFFD700, 0xFFFFFF, 0xFF8A1F);
-                });
-                at(e, 3.4f, () -> burst(W / 2f, H * 0.3f, 160, 40f, 200f, 60f, 2.0f, 2.5f, 0xFFD700, 0xFFFFFF, 0xFF8A1F));
             }
             case 6 -> { // 100B: the hammer from the sky
                 e.life = 10f;
@@ -233,7 +223,7 @@ public final class FxOverlay {
             case 2 -> fireworks(e, 5, 0.3f, 2.2f);
             case 3 -> fireworks(e, 9, 2.4f, 3.0f);
             case 4 -> fireworks(e, 7, 4.9f, 2.5f);
-            case 5 -> fireworks(e, 14, 0.4f, 4.0f);
+            case 5 -> fireworks(e, 22, 2.6f, 5.0f);
             case 6 -> fireworks(e, 12, 1.6f, 4.0f);
             case 7 -> fireworks(e, 18, 4.6f, 5.0f);
             default -> { }
@@ -241,6 +231,8 @@ public final class FxOverlay {
         e.evs.sort((a, b) -> Float.compare(a.t, b.t));
         effects.add(e);
     }
+
+    private static final int[] RAINBOW = {0xFF3B3B, 0xFF9A2E, 0xFFE23B, 0x55FF77, 0x35C8FF, 0x7A6BFF, 0xFF7AD9};
 
     private static final int[][] FW_COLORS = {
         {0xFF3B3B, 0xFFD27A}, {0x35C8FF, 0xFFFFFF}, {0x55FF77, 0xFFF1A8}, {0xB866FF, 0xFF7AD9},
@@ -404,7 +396,8 @@ public final class FxOverlay {
             if (e.tier == 7 && e.t < 4.3f) shake(0.5f + 6f * clamp(e.t / 4.3f));
             if (e.tier == 6 && e.t < 1.3f) shake(1f + 4f * clamp(e.t / 1.3f));
             if (e.tier == 3 && e.t < 1.6f) shake(0.5f + 4f * clamp(e.t / 1.6f));
-            if ((e.tier == 5 && e.t < 5.5f) || (e.tier == 7 && e.t > 4.4f && e.t < 9f)) {
+            if (e.tier == 5 && e.t < 2.4f) shake(0.5f + 5f * clamp(e.t / 2.4f));
+            if (e.tier == 7 && e.t > 4.4f && e.t < 9f) {
                 e.acc += dt * 60f;
                 while (e.acc >= 1f) {
                     e.acc -= 1f;
@@ -524,9 +517,7 @@ public final class FxOverlay {
             if (a > 0.01f) ctx.fill(0, 0, W, H, col(a, 0x000000));
             if (e.hole) drawHole(ctx, e);
         } else if (e.tier == 5) {
-            float a = 0.4f * (1f - clamp(e.t / 3f));
-            if (a > 0.01f) ctx.fill(0, 0, W, H, col(a, 0x000000));
-            if (e.fire) drawFire(ctx, e);
+            drawSupernova(ctx, e);
         } else if (e.tier == 3) {
             drawNuke(ctx, e);
         } else if (e.tier == 6) {
@@ -748,6 +739,62 @@ public final class FxOverlay {
                 fillLine(ctx, s[0], s[1], s[2], s[3], 2, col(a, c.rgb), 2f);
                 pt(ctx, (s[0] + s[2]) / 2f - 2f, (s[1] + s[3]) / 2f - 2f, 5, col(a * 0.2f, c.rgb));
             }
+        }
+    }
+
+    private static void drawSupernova(DrawContext ctx, Effect e) {
+        float t = e.t, imp = 2.4f;
+        int cx = W / 2, cy = (int) (H * 0.45f);
+        float diag = (float) Math.sqrt((double) W * W + (double) H * H);
+        float fadeAll = 1f - clamp((t - 8.2f) / 2.6f);
+
+        if (t < imp) {
+            float p = clamp(t / imp);
+            ctx.fill(0, 0, W, H, col(0.55f * clamp(t / 0.6f), 0x05000F));
+            int n = 70;
+            for (int i = 0; i < n; i++) {
+                float ph = (t * (0.7f + 1.6f * p) + i / (float) n * 3.7f) % 1f;
+                float r = (1f - ph) * diag * 0.45f;
+                float a = i * 2.39996f + t * 0.6f;
+                int rgb = hsv((i / (float) n + t * 0.3f) % 1f);
+                float x = cx + (float) Math.cos(a) * r, y = cy + (float) Math.sin(a) * r * 0.8f;
+                float al = clamp(ph * 1.5f) * 0.9f;
+                pt(ctx, x - 2f, y - 2f, 6, col(al * 0.2f, rgb));
+                pt(ctx, x, y, 2 + (int) (2 * ph), col(al, rgb));
+            }
+            float cr = Math.min(W, H) * (0.02f + 0.10f * p * p) * (1f + 0.08f * (float) Math.sin(t * (10f + 20f * p)));
+            fillCircle(ctx, cx, cy, cr * 3f, col(0.10f * p, 0xFFFFFF));
+            fillCircle(ctx, cx, cy, cr * 1.8f, col(0.25f * p + 0.1f, hsv((t * 0.5f) % 1f)));
+            fillCircle(ctx, cx, cy, cr, col(0.95f, 0xFFFFFF));
+            return;
+        }
+
+        float u = t - imp;
+        ctx.fill(0, 0, W, H, col(0.35f * (1f - clamp(u / 3f)) * fadeAll, 0x05000F));
+        float tint = 0.30f * (1f - clamp(u / 1.2f));
+        if (tint > 0.01f) ctx.fill(0, 0, W, H, col(tint, hsv((u * 1.5f) % 1f)));
+
+        float ra = fadeAll * (1f - clamp((u - 2f) / 4f)) * clamp(u / 0.2f);
+        if (ra > 0.01f) {
+            int rays = 18;
+            float len = diag * 0.75f * easeOut(clamp(u / 0.9f));
+            for (int k = 0; k < rays; k++) {
+                float a = k * 6.2831853f / rays + u * (k % 2 == 0 ? 0.35f : -0.15f);
+                int rgb = hsv((k / (float) rays + u * 0.2f) % 1f);
+                for (float d = 10f; d < len; d += 8f) {
+                    float f = 1f - d / len;
+                    int sz = Math.max(1, (int) (6f * f));
+                    pt(ctx, cx + (float) Math.cos(a) * d, cy + (float) Math.sin(a) * d, sz, col(ra * 0.5f * f + 0.04f, rgb));
+                }
+            }
+            int fl = (int) (diag * 0.5f * easeOut(clamp(u / 0.5f)));
+            ctx.fill(cx - fl, cy - 2, cx + fl, cy + 2, col(0.5f * ra, 0xFFFFFF));
+            ctx.fill(cx - 2, cy - fl / 2, cx + 2, cy + fl / 2, col(0.4f * ra, 0xFFFFFF));
+        }
+        float core = Math.min(W, H) * 0.16f * (1f - clamp(u / 3.2f));
+        if (core > 2f) {
+            fillCircle(ctx, cx, cy, core * 2.2f, col(0.15f * fadeAll, hsv((u * 0.6f) % 1f)));
+            fillCircle(ctx, cx, cy, core, col(0.9f * fadeAll, 0xFFFFFF));
         }
     }
 

@@ -99,6 +99,33 @@ public class DonutPayFx implements ClientModInitializer {
         });
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(ClientCommandManager.literal("reset")
+                        .then(ClientCommandManager.literal("leaderboard").executes(ctx -> {
+                            later(1, () -> MinecraftClient.getInstance().setScreen(new ConfirmResetScreen()));
+                            return 1;
+                        }))));
+
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(ClientCommandManager.literal("money")
+                        .then(ClientCommandManager.literal("donated")
+                                .then(ClientCommandManager.literal("add")
+                                        .then(ClientCommandManager.argument("name", StringArgumentType.word())
+                                                .then(ClientCommandManager.argument("amount", StringArgumentType.word())
+                                                        .executes(ctx -> {
+                                                            String name = StringArgumentType.getString(ctx, "name");
+                                                            Matcher am = AMOUNT.matcher(StringArgumentType.getString(ctx, "amount"));
+                                                            if (!am.matches()) {
+                                                                ctx.getSource().sendFeedback(Text.literal("§cTry /money donated add Steve 5m"));
+                                                                return 0;
+                                                            }
+                                                            double amt = parse(am.group(1), am.group(2));
+                                                            Leaderboard.add(name, amt);
+                                                            ctx.getSource().sendFeedback(Text.literal("§aAdded $" + UiFx.money(amt) + " for " + name
+                                                                    + " (total $" + UiFx.money(Leaderboard.get(name)) + ")"));
+                                                            return 1;
+                                                        })))))));
+
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
                 dispatcher.register(ClientCommandManager.literal("fake")
                         // /fake pay <amount> [name]
                         .then(ClientCommandManager.literal("pay")
@@ -258,18 +285,22 @@ public class DonutPayFx implements ClientModInitializer {
                 });
             }
             case 5 -> {
-                FxAudio.massive();
-                sound(SoundEvents.ENTITY_WITHER_SPAWN, 1f, 0.6f);
-                sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.6f);
-                sound(SoundEvents.ENTITY_ENDER_DRAGON_GROWL, 1f, 0.7f);
-                burst(ParticleTypes.EXPLOSION_EMITTER, 6, 3.0, 0);
+                FxAudio.supernova();
+                sound(SoundEvents.ENTITY_ENDER_DRAGON_GROWL, 0.7f, 0.5f);
+                later(48, () -> {
+                    sound(SoundEvents.ENTITY_GENERIC_EXPLODE.value(), 1f, 0.5f);
+                    sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.5f);
+                    sound(SoundEvents.ENTITY_WITHER_SPAWN, 0.9f, 0.7f);
+                    sound(SoundEvents.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 1f, 0.6f);
+                    burst(ParticleTypes.EXPLOSION_EMITTER, 6, 3.0, 0);
+                });
                 for (int i = 1; i <= 4; i++) {
-                    later(i * 12, () -> {
+                    later(48 + i * 12, () -> {
                         sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.5f + RNG.nextFloat() * 0.4f);
                         burst(ParticleTypes.EXPLOSION_EMITTER, 2, 4.0, 0);
                     });
                 }
-                later(60, () -> sound(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f));
+                later(70, () -> sound(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f));
             }
             case 6 -> {
                 FxAudio.hammer();

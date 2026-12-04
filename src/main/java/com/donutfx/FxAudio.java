@@ -181,4 +181,30 @@ public final class FxAudio {
         tone(b, 1.6, 3.5, 2400, 200, 0.12, 2, 0.1);
         play(b, 0.95);
     }
+
+    /** 10B: rising charge, huge detonation, prismatic shimmer, choir, aftershocks and sparkles. */
+    public static void supernova() {
+        float[] b = buf(10.5);
+        tone(b, 0, 2.4, 220, 2800, 0.22, -2.0, 0.3);
+        tone(b, 0, 2.4, 110, 1400, 0.15, -2.0, 0.4);
+        noise(b, 0, 2.4, 0.10, -2.5, 0.6);
+        for (int i = 0; i < 16; i++) {
+            double tt = 2.3 * Math.pow(i / 16.0, 0.55);
+            tone(b, tt, 0.2, 60, 40, 0.35, 5, 0.3);
+        }
+        tone(b, 2.4, 3.5, 110, 16, 1.0, 1.4, 0.6);
+        noise(b, 2.4, 3.2, 0.8, 1.8, 0.3);
+        noise(b, 2.4, 0.3, 1.0, 9, 1.0);
+        noise(b, 2.4, 2.5, 0.35, 2.5, 0.98);
+        double[] arp = {523, 659, 784, 1047, 1319, 1568, 2093};
+        for (int i = 0; i < arp.length; i++) tone(b, 2.4 + i * 0.06, 2.8, arp[i], arp[i], 0.2, 2.2, 0.35);
+        double[] chord = {262, 330, 392, 523, 659};
+        for (double f : chord) tone(b, 2.5, 5.5, f, f, 0.14, 0.9, 0.3);
+        for (int i = 0; i < 5; i++) {
+            tone(b, 3.0 + i * 0.5, 1.0, 70 + R.nextDouble() * 40, 25, 0.4, 3.5, 0.4);
+            noise(b, 3.0 + i * 0.5, 0.5, 0.3, 6, 0.4);
+        }
+        for (int i = 0; i < 40; i++) tone(b, 2.8 + R.nextDouble() * 5, 0.35, 2000 + R.nextDouble() * 3000, 1800, 0.1, 6, 0.2);
+        play(b, 1.0);
+    }
 }

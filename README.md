@@ -15,6 +15,8 @@ Effects + sounds when someone pays you:
 - `/fake pay 1m`, `10m`, `100m`, `1b`, `10b`, `100b`, `1t` (optional name: `/fake pay 1b Steve`)
 - `/fake lb demo` fills the leaderboard with 100 fake players, `/fake lb real` goes back
 - `/fake bid 5m Steve` places a test bid in a live auction
+- `/money donated add Steve 5m` adds to a player's leaderboard total
+- `/reset leaderboard` wipes the leaderboard (asks you to confirm first)
 
 ## Keys
 - `#` leaderboard (podium top 3 + places 4-100, scroll with wheel/arrows)
