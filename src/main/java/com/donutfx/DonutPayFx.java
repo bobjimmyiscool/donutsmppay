@@ -1,24 +1,27 @@
 package com.donutfx;
 
-import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.context.CommandContext;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
+import net.minecraft.client.network.PlayerListEntry;
+import net.minecraft.client.option.Perspective;
 import net.minecraft.particle.ParticleEffect;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.sound.SoundEvent;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
 import java.util.regex.Matcher;
@@ -27,13 +30,19 @@ import java.util.regex.Pattern;
 public class DonutPayFx implements ClientModInitializer {
 
     /**
-     * Matches messages like "Steve paid you $1,500,000" / "...paid you $10M" / "...sent you 2.5B".
-     * I can't see DonutSMP's exact wording, so if nothing triggers, run /donutfx 1000000 to test the
-     * effects, then tweak this regex to match the real message in your chat.
-     * Group 1 = number, group 2 = optional K/M/B/T suffix.
+     * Matches "Steve paid you $1,500,000" / "Steve sent you $10M" / "you received $2.5B".
+     * Group 1 = payer name (if present), group 2 = number, group 3 = optional K/M/B/T suffix.
+     * If real payments don't trigger it, edit this regex to match your chat.
      */
     private static final Pattern PAY = Pattern.compile(
-            "(?i)(?:paid you|sent you|gave you|you received|you got)\\s*\\$?\\s*([\\d,]+(?:\\.\\d+)?)\\s*([kmbt])?\\b");
+            "(?i)(?:(\\w{1,16})\\s+(?:paid|sent|gave)\\s+you|you\\s+(?:received|got))\\s*\\$?\\s*([\\d,]+(?:\\.\\d+)?)\\s*([kmbt])?\\b");
+
+    /** "Steve bid 5m" in a system message. */
+    private static final Pattern BID_NAMED = Pattern.compile(
+            "(?i)(\\w{1,16})\\s+(?:bid|bids|offered|offers)\\s*\\$?\\s*([\\d,]+(?:\\.\\d+)?)\\s*([kmbt])?\\b");
+    /** "bid 5m" / "!bid 5m" typed in player chat (name comes from the sender). */
+    private static final Pattern BID_CHAT = Pattern.compile(
+            "(?i)^\\s*!?bid\\s*\\$?\\s*([\\d,]+(?:\\.\\d+)?)\\s*([kmbt])?\\s*$");
 
     private static final Pattern AMOUNT = Pattern.compile("(?i)\\$?([\\d,]+(?:\\.\\d+)?)([kmbt])?");
 
@@ -46,54 +55,138 @@ public class DonutPayFx implements ClientModInitializer {
     private static final List<Task> tasks = new ArrayList<>();
     private static long tick = 0;
 
+    private static boolean lbDown, setDown, auDown;
+    private static Perspective lastPerspective = Perspective.FIRST_PERSON;
+
     @Override
     public void onInitializeClient() {
+        Settings.load();
+        Prices.load();
+        Leaderboard.load();
+
+        HudRenderCallback.EVENT.register(FxOverlay::render);
+        HudRenderCallback.EVENT.register(AuctionManager::render);
+
         ClientTickEvents.END_CLIENT_TICK.register(c -> {
             tick++;
-            Iterator<Task> it = new ArrayList<>(tasks).iterator();
-            while (it.hasNext()) {
-                Task t = it.next();
+            for (Task t : new ArrayList<>(tasks)) {
                 if (tick >= t.at) { tasks.remove(t); t.run.run(); }
             }
+            pollKeys(c);
         });
 
-        // Only system/game messages (not player chat) so people can't easily spoof it in /chat.
+        // Payments + named bids arrive as system/game messages.
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             if (overlay) return;
-            Matcher m = PAY.matcher(message.getString());
+            String text = message.getString();
+            Matcher m = PAY.matcher(text);
             if (m.find()) {
-                double amount = parse(m.group(1), m.group(2));
-                trigger(amount);
+                String name = m.group(1) == null ? "Someone" : m.group(1);
+                double amt = parse(m.group(2), m.group(3));
+                Leaderboard.add(name, amt);
+                trigger(amt, name);
+                return;
             }
+            Matcher b = BID_NAMED.matcher(text);
+            if (b.find()) AuctionManager.bid(b.group(1), parse(b.group(2), b.group(3)));
         });
 
-        // /donutfx <amount>  -> test the effects, e.g. /donutfx 10000000
+        // Viewers bidding by typing "bid 5m" in chat (name = the real sender).
+        ClientReceiveMessageEvents.CHAT.register((message, signed, sender, params, ts) -> {
+            if (sender == null) return;
+            Matcher b = BID_CHAT.matcher(signed != null ? signed.getSignedContent() : message.getString());
+            if (b.find()) AuctionManager.bid(sender.getName(), parse(b.group(1), b.group(2)));
+        });
+
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
                 dispatcher.register(ClientCommandManager.literal("fake")
+                        // /fake pay <amount> [name]
                         .then(ClientCommandManager.literal("pay")
                                 .then(ClientCommandManager.argument("amount", StringArgumentType.word())
-                                        .executes(ctx -> {
-                                            String raw = StringArgumentType.getString(ctx, "amount");
-                                            Matcher am = AMOUNT.matcher(raw);
-                                            if (!am.matches()) {
-                                                ctx.getSource().sendFeedback(Text.literal(
-                                                        "§cTry /fake pay 1000000, /fake pay 10m or /fake pay 1.5b"));
-                                                return 0;
-                                            }
-                                            trigger(parse(am.group(1), am.group(2)));
-                                            return 1;
-                                        })))));
-
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
-                dispatcher.register(ClientCommandManager.literal("donutfx")
-                        .then(ClientCommandManager.argument("amount", DoubleArgumentType.doubleArg(0))
-                                .executes(ctx -> {
-                                    trigger(DoubleArgumentType.getDouble(ctx, "amount"));
+                                        .executes(ctx -> fake(ctx, null))
+                                        .then(ClientCommandManager.argument("name", StringArgumentType.word())
+                                                .executes(ctx -> fake(ctx, StringArgumentType.getString(ctx, "name"))))))
+                        // /fake bid <amount> [name]   (test the auction)
+                        .then(ClientCommandManager.literal("bid")
+                                .then(ClientCommandManager.argument("amount", StringArgumentType.word())
+                                        .executes(ctx -> fakeBid(ctx, null))
+                                        .then(ClientCommandManager.argument("name", StringArgumentType.word())
+                                                .executes(ctx -> fakeBid(ctx, StringArgumentType.getString(ctx, "name"))))))
+                        // /fake lb demo | real
+                        .then(ClientCommandManager.literal("lb")
+                                .then(ClientCommandManager.literal("demo").executes(ctx -> {
+                                    Leaderboard.fillDemo();
+                                    ctx.getSource().sendFeedback(Text.literal("§aLeaderboard shows 100 demo players. Use /fake lb real to go back."));
                                     return 1;
-                                }))));
+                                }))
+                                .then(ClientCommandManager.literal("real").executes(ctx -> {
+                                    Leaderboard.clearDemo();
+                                    ctx.getSource().sendFeedback(Text.literal("§aLeaderboard shows your real payers again."));
+                                    return 1;
+                                })))));
     }
 
-    private static double parse(String num, String suffix) {
+    // ---------- keys ----------
+
+    private static boolean down(MinecraftClient mc, int key) {
+        return GLFW.glfwGetKey(mc.getWindow().getHandle(), key) == GLFW.GLFW_PRESS;
+    }
+
+    private static void pollKeys(MinecraftClient mc) {
+        if (mc.player == null) return;
+        boolean lb = down(mc, Settings.leaderboardKey);
+        boolean st = down(mc, GLFW.GLFW_KEY_RIGHT_SHIFT);
+        boolean au = down(mc, Settings.auctionKey);
+
+        if (mc.currentScreen == null) {
+            if (lb && !lbDown) mc.setScreen(new LeaderboardScreen());
+            else if (st && !setDown) mc.setScreen(new SettingsScreen());
+            else if (au && !auDown) {
+                // F5 also flips the camera in vanilla - put it back
+                mc.options.setPerspective(lastPerspective);
+                mc.setScreen(new AuctionScreen());
+            }
+        }
+        if (mc.currentScreen == null && !au) lastPerspective = mc.options.getPerspective();
+        lbDown = lb;
+        setDown = st;
+        auDown = au;
+    }
+
+    // ---------- commands ----------
+
+    private static int fake(CommandContext<FabricClientCommandSource> ctx, String name) {
+        String raw = StringArgumentType.getString(ctx, "amount");
+        Matcher am = AMOUNT.matcher(raw);
+        if (!am.matches()) {
+            ctx.getSource().sendFeedback(Text.literal("§cTry /fake pay 1000000, /fake pay 10m, /fake pay 1.5b or /fake pay 1t"));
+            return 0;
+        }
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (name == null) name = mc.player != null ? mc.player.getName().getString() : "Someone";
+        trigger(parse(am.group(1), am.group(2)), name);
+        return 1;
+    }
+
+    private static int fakeBid(CommandContext<FabricClientCommandSource> ctx, String name) {
+        Matcher am = AMOUNT.matcher(StringArgumentType.getString(ctx, "amount"));
+        if (!am.matches()) {
+            ctx.getSource().sendFeedback(Text.literal("§cTry /fake bid 5m Steve"));
+            return 0;
+        }
+        if (!AuctionManager.isActive()) {
+            ctx.getSource().sendFeedback(Text.literal("§cNo live auction. Press your auction key to start one."));
+            return 0;
+        }
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (name == null) name = mc.player != null ? mc.player.getName().getString() : "Someone";
+        AuctionManager.bid(name, parse(am.group(1), am.group(2)));
+        return 1;
+    }
+
+    // ---------- helpers ----------
+
+    static double parse(String num, String suffix) {
         double v = Double.parseDouble(num.replace(",", ""));
         if (suffix == null) return v;
         switch (suffix.toLowerCase()) {
@@ -106,100 +199,114 @@ public class DonutPayFx implements ClientModInitializer {
     }
 
     private static int tierOf(double a) {
-        if (a >= 10e9) return 5;   // 10B  EXTREMELY CRAZY
-        if (a >= 1e9)  return 4;   // 1B   INSANE
-        if (a >= 100e6) return 3;  // 100M CRAZY
-        if (a >= 10e6) return 2;   // 10M  PRETTY COOL
-        if (a >= 1e6)  return 1;   // 1M   SIMPLE
+        if (a >= 1e12) return 7;     // 1T    THE SUN EXPLODES
+        if (a >= 100e9) return 6;    // 100B  THE HAMMER
+        if (a >= 10e9) return 5;     // 10B   EXTREMELY CRAZY
+        if (a >= 1e9)  return 4;     // 1B    INSANE (black hole)
+        if (a >= 100e6) return 3;    // 100M  CRAZY
+        if (a >= 10e6) return 2;     // 10M   PRETTY COOL
+        if (a >= 1e6)  return 1;     // 1M    SIMPLE
         return 0;
     }
 
-    private static String fmt(double a) {
-        if (a >= 1e9) return trim(a / 1e9) + "B";
-        if (a >= 1e6) return trim(a / 1e6) + "M";
-        if (a >= 1e3) return trim(a / 1e3) + "K";
-        return trim(a);
-    }
-    private static String trim(double d) {
-        return d == Math.floor(d) ? String.valueOf((long) d) : String.format("%.1f", d);
+    static Identifier skinFor(MinecraftClient mc, String name) {
+        try {
+            if (mc.player != null && mc.player.getName().getString().equalsIgnoreCase(name)) {
+                return mc.player.getSkinTextures().texture();
+            }
+            if (mc.getNetworkHandler() != null) {
+                PlayerListEntry entry = mc.getNetworkHandler().getPlayerListEntry(name);
+                if (entry != null) return entry.getSkinTextures().texture();
+            }
+        } catch (Throwable ignored) {
+        }
+        return Identifier.ofVanilla("textures/entity/player/wide/steve.png");
     }
 
-    // ---------- effects ----------
+    // ---------- trigger ----------
 
-    private static void trigger(double amount) {
+    static void trigger(double amount, String name) {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc.player == null || mc.world == null) return;
         int tier = tierOf(amount);
         if (tier == 0) return;
-        String money = "$" + fmt(amount);
+
+        FxOverlay.start(tier, name, "+$" + UiFx.money(amount), skinFor(mc, name));
 
         switch (tier) {
-            case 1 -> { // SIMPLE
-                title(mc, "§a+" + money, "§7Nice.");
-                sound(SoundEvents.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1.4f);
-                burst(ParticleTypes.HAPPY_VILLAGER, 20, 1.5, 0.05);
+            case 1 -> FxAudio.coin();
+            case 2 -> {
+                FxAudio.sparkle();
+                sound(SoundEvents.ENTITY_PLAYER_LEVELUP, 0.6f, 1.3f);
             }
-            case 2 -> { // PRETTY COOL
-                title(mc, "§b" + money, "§3Pretty cool");
-                sound(SoundEvents.ENTITY_PLAYER_LEVELUP, 1f, 1f);
-                sound(SoundEvents.ENTITY_FIREWORK_ROCKET_BLAST, 1f, 1f);
-                ring(ParticleTypes.FIREWORK, 40, 2.0);
-                later(6, () -> sound(SoundEvents.ENTITY_FIREWORK_ROCKET_TWINKLE, 1f, 1f));
+            case 3 -> {
+                FxAudio.nuke();
+                later(32, () -> {
+                    sound(SoundEvents.ENTITY_GENERIC_EXPLODE.value(), 1f, 0.6f);
+                    sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.6f);
+                    burst(ParticleTypes.EXPLOSION_EMITTER, 5, 3.0, 0);
+                });
+                later(44, () -> sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 0.9f, 0.5f));
             }
-            case 3 -> { // CRAZY
-                title(mc, "§6§l" + money, "§eCRAZY");
-                totem(mc);
-                sound(SoundEvents.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 1f, 0.9f);
-                burst(ParticleTypes.TOTEM_OF_UNDYING, 80, 2.0, 0.4);
-                for (int i = 1; i <= 5; i++) {
-                    int d = i * 5;
-                    later(d, () -> {
-                        sound(SoundEvents.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 0.8f, 0.8f + RNG.nextFloat() * 0.5f);
-                        ring(ParticleTypes.FIREWORK, 30, 2.5);
-                    });
-                }
+            case 4 -> {
+                FxAudio.blackHole();
+                sound(SoundEvents.ENTITY_ENDER_DRAGON_GROWL, 0.8f, 0.5f);
+                later(88, () -> sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.6f));
+                later(92, () -> {
+                    sound(SoundEvents.ENTITY_WITHER_SPAWN, 1f, 0.6f);
+                    burst(ParticleTypes.EXPLOSION_EMITTER, 4, 3.0, 0);
+                });
             }
-            case 4 -> { // INSANE
-                title(mc, "§c§l" + money, "§4§lINSANE");
-                totem(mc);
-                sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 1f);
-                sound(SoundEvents.ENTITY_ENDER_DRAGON_GROWL, 1f, 1f);
-                burst(ParticleTypes.TOTEM_OF_UNDYING, 150, 3.0, 0.6);
-                for (int i = 1; i <= 10; i++) {
-                    later(i * 4, () -> {
-                        sound(SoundEvents.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 1f, 0.7f + RNG.nextFloat() * 0.6f);
-                        ring(ParticleTypes.FLAME, 40, 3.0);
-                        burst(ParticleTypes.FIREWORK, 30, 3.0, 0.3);
-                    });
-                }
-                later(25, () -> sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.8f));
-            }
-            default -> { // EXTREMELY CRAZY
-                title(mc, "§5§k|§d§l " + money + " §5§k|", "§d§lEXTREMELY CRAZY");
-                totem(mc);
-                sound(SoundEvents.ENTITY_WITHER_SPAWN, 1f, 1f);
-                sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.7f);
-                sound(SoundEvents.ENTITY_ENDER_DRAGON_GROWL, 1f, 0.8f);
+            case 5 -> {
+                FxAudio.massive();
+                sound(SoundEvents.ENTITY_WITHER_SPAWN, 1f, 0.6f);
+                sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.6f);
+                sound(SoundEvents.ENTITY_ENDER_DRAGON_GROWL, 1f, 0.7f);
                 burst(ParticleTypes.EXPLOSION_EMITTER, 6, 3.0, 0);
-                burst(ParticleTypes.TOTEM_OF_UNDYING, 300, 4.0, 0.8);
-                for (int i = 1; i <= 30; i++) {
-                    int d = i * 3;
-                    later(d, () -> {
-                        sound(SoundEvents.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 1f, 0.6f + RNG.nextFloat() * 0.8f);
-                        ring(ParticleTypes.END_ROD, 50, 3.5);
-                        burst(ParticleTypes.DRAGON_BREATH, 40, 3.5, 0.1);
-                        burst(ParticleTypes.FIREWORK, 40, 4.0, 0.4);
-                    });
-                }
                 for (int i = 1; i <= 4; i++) {
-                    later(i * 20, () -> {
-                        sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.6f + RNG.nextFloat() * 0.4f);
+                    later(i * 12, () -> {
+                        sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.5f + RNG.nextFloat() * 0.4f);
                         burst(ParticleTypes.EXPLOSION_EMITTER, 2, 4.0, 0);
                     });
                 }
-                later(70, () -> totem(mc));
-                later(90, () -> sound(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f));
+                later(60, () -> sound(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f));
             }
+            case 6 -> {
+                FxAudio.hammer();
+                later(26, () -> {
+                    sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.5f);
+                    sound(SoundEvents.ENTITY_GENERIC_EXPLODE.value(), 1f, 0.5f);
+                    burst(ParticleTypes.EXPLOSION_EMITTER, 5, 3.0, 0);
+                });
+                for (int i = 0; i < 5; i++) {
+                    later(32 + i * 12, () -> sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 0.8f, 0.7f + RNG.nextFloat() * 0.5f));
+                }
+            }
+            default -> {
+                FxAudio.sun();
+                sound(SoundEvents.ENTITY_ENDER_DRAGON_GROWL, 0.8f, 0.4f);
+                later(86, () -> {
+                    sound(SoundEvents.ENTITY_GENERIC_EXPLODE.value(), 1f, 0.4f);
+                    sound(SoundEvents.ENTITY_WITHER_SPAWN, 1f, 0.5f);
+                    sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.5f);
+                    burst(ParticleTypes.EXPLOSION_EMITTER, 8, 4.0, 0);
+                });
+                for (int i = 1; i <= 5; i++) {
+                    later(86 + i * 14, () -> {
+                        sound(SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.4f + RNG.nextFloat() * 0.4f);
+                        burst(ParticleTypes.EXPLOSION_EMITTER, 2, 4.0, 0);
+                    });
+                }
+            }
+        }
+    }
+
+    /** Vanilla firework sounds for the on-screen rockets. */
+    static void fireworkSound(boolean launch) {
+        if (launch) sound(SoundEvents.ENTITY_FIREWORK_ROCKET_LAUNCH, 0.6f, 0.9f + RNG.nextFloat() * 0.3f);
+        else {
+            sound(SoundEvents.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 0.8f, 0.8f + RNG.nextFloat() * 0.5f);
+            sound(SoundEvents.ENTITY_FIREWORK_ROCKET_TWINKLE, 0.7f, 0.9f + RNG.nextFloat() * 0.3f);
         }
     }
 
@@ -208,17 +315,6 @@ public class DonutPayFx implements ClientModInitializer {
     private static void sound(SoundEvent s, float vol, float pitch) {
         ClientPlayerEntity p = MinecraftClient.getInstance().player;
         if (p != null) p.playSound(s, vol, pitch);
-    }
-
-    private static void title(MinecraftClient mc, String main, String sub) {
-        mc.inGameHud.setTitleTicks(5, 50, 20);
-        mc.inGameHud.setSubtitle(Text.literal(sub));
-        mc.inGameHud.setTitle(Text.literal(main));
-    }
-
-    private static void totem(MinecraftClient mc) {
-        mc.gameRenderer.showFloatingItem(new ItemStack(Items.TOTEM_OF_UNDYING));
-        sound(SoundEvents.ITEM_TOTEM_USE, 1f, 1f);
     }
 
     private static void burst(ParticleEffect p, int count, double radius, double speed) {
@@ -231,17 +327,6 @@ public class DonutPayFx implements ClientModInitializer {
             double dz = (RNG.nextDouble() - 0.5) * 2 * radius;
             mc.world.addParticle(p, x + dx, y + dy, z + dz,
                     (RNG.nextDouble() - 0.5) * speed, RNG.nextDouble() * speed, (RNG.nextDouble() - 0.5) * speed);
-        }
-    }
-
-    private static void ring(ParticleEffect p, int count, double radius) {
-        MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc.player == null || mc.world == null) return;
-        double x = mc.player.getX(), y = mc.player.getY() + 0.5, z = mc.player.getZ();
-        for (int i = 0; i < count; i++) {
-            double a = (Math.PI * 2 * i) / count;
-            mc.world.addParticle(p, x + Math.cos(a) * radius, y, z + Math.sin(a) * radius,
-                    Math.cos(a) * 0.1, 0.25, Math.sin(a) * 0.1);
         }
     }
 }

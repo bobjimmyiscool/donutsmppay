@@ -12,8 +12,14 @@ Effects + sounds when someone pays you:
 4. Drop it in your `.minecraft/mods` folder with Fabric Loader + Fabric API for 1.21.4.
 
 ## Test it
-In game, run `/fake pay 1m`, `/fake pay 10m`, `/fake pay 100m`, `/fake pay 1b`, `/fake pay 10b` (plain numbers like `/fake pay 1000000` work too). `/donutfx <number>` also still works.
-`/donutfx 1000000000`, `/donutfx 10000000000`.
+- `/fake pay 1m`, `10m`, `100m`, `1b`, `10b`, `100b`, `1t` (optional name: `/fake pay 1b Steve`)
+- `/fake lb demo` fills the leaderboard with 100 fake players, `/fake lb real` goes back
+- `/fake bid 5m Steve` places a test bid in a live auction
+
+## Keys
+- `#` leaderboard (podium top 3 + places 4-100, scroll with wheel/arrows)
+- `F5` auction (pick an item, set time + min bid, start)
+- Right Shift: change those keys
 
 ## If real payments don't trigger it
 The mod matches text like "<name> paid you $1,500,000". Open `DonutPayFx.java`, find `PAY`,
