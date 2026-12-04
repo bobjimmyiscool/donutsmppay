@@ -20,7 +20,8 @@ Effects + sounds when someone pays you:
 
 ## Keys
 - `#` leaderboard (podium top 3 + places 4-100, scroll with wheel/arrows)
-- `F5` auction (pick an item, set time + min bid, start)
+- `F5` auction (search every item, set time + min bid, start)
+- `F10` on-screen sign (rename, text, optional timer, free width/height, drag it anywhere)
 - Right Shift: change those keys
 
 ## If real payments don't trigger it
